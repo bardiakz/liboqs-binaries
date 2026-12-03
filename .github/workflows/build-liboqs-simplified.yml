@@ -14,6 +14,10 @@ on:
 env:
   LIBOQS_REPO: 'open-quantum-safe/liboqs'
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   check-release:
     runs-on: ubuntu-latest
@@ -162,97 +166,13 @@ jobs:
           name: liboqs-macos-x86_64
           path: liboqs-${{ needs.check-release.outputs.liboqs_version }}-macos-x86_64.tar.gz
 
-  # ---------- macOS ARM64 ----------
-  build-macos-arm64:
+  # ---------- macOS ARM64 + iOS XCFramework (single macOS ARM64 runner) ----------
+  build-apple-arm64:
     needs: check-release
     if: needs.check-release.outputs.should_build == 'true'
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          repository: ${{ env.LIBOQS_REPO }}
-          ref: ${{ needs.check-release.outputs.liboqs_version }}
-
-      - name: Build
-        run: |
-          brew install cmake ninja
-          mkdir build && cd build
-          cmake -GNinja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_OSX_ARCHITECTURES=arm64 \
-            -DBUILD_SHARED_LIBS=ON \
-            -DBUILD_TESTING=OFF \
-            -DOQS_USE_OPENSSL=OFF \
-            -DOQS_DIST_BUILD=ON \
-            -DCMAKE_INSTALL_PREFIX=$PWD/../install \
-            ..
-          ninja install
-
-      - name: Package
-        run: |
-          cd install
-          tar -czf ../liboqs-${{ needs.check-release.outputs.liboqs_version }}-macos-arm64.tar.gz *
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: liboqs-macos-arm64
-          path: liboqs-${{ needs.check-release.outputs.liboqs_version }}-macos-arm64.tar.gz
-
-  # ---------- Windows x64 ----------
-  build-windows-x64:
-    needs: check-release
-    if: needs.check-release.outputs.should_build == 'true'
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          repository: ${{ env.LIBOQS_REPO }}
-          ref: ${{ needs.check-release.outputs.liboqs_version }}
-
-      - uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: x64
-
-      - name: Install dependencies
-        run: choco install cmake ninja -y
-
-      - name: Patch CMakeLists to force disable tests
-        shell: pwsh
-        run: |
-          $content = Get-Content CMakeLists.txt -Raw
-          $content = $content -replace 'option\(BUILD_TESTING.*\)', 'option(BUILD_TESTING "Build tests" OFF)'
-          $content = $content -replace 'if\(BUILD_TESTING\)', 'if(FALSE)'
-          $content = $content -replace 'enable_testing\(\)', '# enable_testing()'
-          $content = $content -replace 'add_subdirectory\(tests\)', '# add_subdirectory(tests)'
-          Set-Content CMakeLists.txt $content
-
-      - name: Build
-        shell: cmd
-        run: |
-          mkdir build
-          cd build
-          cmake -G "Ninja" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DOQS_USE_OPENSSL=OFF -DOQS_DIST_BUILD=ON -DCMAKE_INSTALL_PREFIX=install ..
-          if %ERRORLEVEL% NEQ 0 exit /b %ERRORLEVEL%
-          ninja oqs
-          if %ERRORLEVEL% NEQ 0 exit /b %ERRORLEVEL%
-          ninja install
-
-      - name: Package
-        shell: pwsh
-        run: |
-          cd build/install
-          Compress-Archive -Path * -DestinationPath ..\..\liboqs-${{ needs.check-release.outputs.liboqs_version }}-windows-x64.zip
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: liboqs-windows-x64
-          path: liboqs-${{ needs.check-release.outputs.liboqs_version }}-windows-x64.zip
-
-  # ---------- iOS XCFramework ----------
-  build-ios:
-    needs: check-release
-    if: needs.check-release.outputs.should_build == 'true'
-    runs-on: macos-latest
+    # Pin macos-15 rather than macos-latest (macos-26) and build both Apple ARM64
+    # targets on one runner to halve concurrent macOS arm64 queue demand.
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
         with:
@@ -261,6 +181,30 @@ jobs:
 
       - name: Install dependencies
         run: brew install cmake ninja
+
+      - name: Build macOS ARM64
+        run: |
+          mkdir build-macos && cd build-macos
+          cmake -GNinja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DBUILD_SHARED_LIBS=ON \
+            -DBUILD_TESTING=OFF \
+            -DOQS_USE_OPENSSL=OFF \
+            -DOQS_DIST_BUILD=ON \
+            -DCMAKE_INSTALL_PREFIX=$PWD/../install-macos \
+            ..
+          ninja install
+
+      - name: Package macOS ARM64
+        run: |
+          cd install-macos
+          tar -czf ../liboqs-${{ needs.check-release.outputs.liboqs_version }}-macos-arm64.tar.gz *
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: liboqs-macos-arm64
+          path: liboqs-${{ needs.check-release.outputs.liboqs_version }}-macos-arm64.tar.gz
 
       - name: Patch for iOS
         run: |
@@ -345,6 +289,56 @@ jobs:
           name: liboqs-ios
           path: liboqs-${{ needs.check-release.outputs.liboqs_version }}-ios.xcframework.zip
 
+  # ---------- Windows x64 ----------
+  build-windows-x64:
+    needs: check-release
+    if: needs.check-release.outputs.should_build == 'true'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.LIBOQS_REPO }}
+          ref: ${{ needs.check-release.outputs.liboqs_version }}
+
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Install dependencies
+        run: choco install cmake ninja -y
+
+      - name: Patch CMakeLists to force disable tests
+        shell: pwsh
+        run: |
+          $content = Get-Content CMakeLists.txt -Raw
+          $content = $content -replace 'option\(BUILD_TESTING.*\)', 'option(BUILD_TESTING "Build tests" OFF)'
+          $content = $content -replace 'if\(BUILD_TESTING\)', 'if(FALSE)'
+          $content = $content -replace 'enable_testing\(\)', '# enable_testing()'
+          $content = $content -replace 'add_subdirectory\(tests\)', '# add_subdirectory(tests)'
+          Set-Content CMakeLists.txt $content
+
+      - name: Build
+        shell: cmd
+        run: |
+          mkdir build
+          cd build
+          cmake -G "Ninja" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DOQS_USE_OPENSSL=OFF -DOQS_DIST_BUILD=ON -DCMAKE_INSTALL_PREFIX=install ..
+          if %ERRORLEVEL% NEQ 0 exit /b %ERRORLEVEL%
+          ninja oqs
+          if %ERRORLEVEL% NEQ 0 exit /b %ERRORLEVEL%
+          ninja install
+
+      - name: Package
+        shell: pwsh
+        run: |
+          cd build/install
+          Compress-Archive -Path * -DestinationPath ..\..\liboqs-${{ needs.check-release.outputs.liboqs_version }}-windows-x64.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: liboqs-windows-x64
+          path: liboqs-${{ needs.check-release.outputs.liboqs_version }}-windows-x64.zip
+
   # ---------- Android (all ABIs) ----------
   build-android:
     needs: check-release
@@ -408,9 +402,8 @@ jobs:
       - build-linux-x64
       - build-linux-arm64
       - build-macos-x64
-      - build-macos-arm64
+      - build-apple-arm64
       - build-windows-x64
-      - build-ios
       - build-android
     if: needs.check-release.outputs.should_build == 'true'
     runs-on: ubuntu-latest
@@ -570,7 +563,7 @@ jobs:
             ### Build details
             - Build type: Release, tests disabled
             - OpenSSL: disabled on all platforms (consistent primitives everywhere)
-            - NDK (Android): r27c · iOS deployment target: 13.0
+            - NDK (Android): r27c, 16 KB page-size aligned (Android 15+) · iOS deployment target: 13.0
             - Linux ARM64 built natively (no emulation)
           files: |
             artifacts/**/*.tar.gz

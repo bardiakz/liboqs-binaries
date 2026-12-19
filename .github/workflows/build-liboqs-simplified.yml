@@ -34,7 +34,7 @@ jobs:
       - name: Get target liboqs version
         id: get-version
         env:
-          BUILD_REVISION: 'v3'
+          BUILD_REVISION: 'v4'
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             LIBOQS_VERSION="${{ github.event.inputs.liboqs_version }}"
@@ -84,15 +84,18 @@ jobs:
             ..
           ninja install
 
-      - name: Package
+      - name: Package (stripped & unstripped)
         run: |
-          cd install
-          tar -czf ../liboqs-${{ needs.check-release.outputs.liboqs_version }}-linux-x86_64.tar.gz *
+          tar -C install -czf liboqs-${{ needs.check-release.outputs.liboqs_version }}-linux-x86_64-unstripped.tar.gz .
+          find install/lib -maxdepth 1 -type f -name 'liboqs.so*' -exec strip --strip-unneeded {} +
+          tar -C install -czf liboqs-${{ needs.check-release.outputs.liboqs_version }}-linux-x86_64.tar.gz .
 
       - uses: actions/upload-artifact@v4
         with:
           name: liboqs-linux-x86_64
-          path: liboqs-${{ needs.check-release.outputs.liboqs_version }}-linux-x86_64.tar.gz
+          path: |
+            liboqs-${{ needs.check-release.outputs.liboqs_version }}-linux-x86_64.tar.gz
+            liboqs-${{ needs.check-release.outputs.liboqs_version }}-linux-x86_64-unstripped.tar.gz
 
   # ---------- Linux ARM64 (native runner, no QEMU) ----------
   build-linux-arm64:
@@ -120,15 +123,18 @@ jobs:
             ..
           ninja install
 
-      - name: Package
+      - name: Package (stripped & unstripped)
         run: |
-          cd install
-          tar -czf ../liboqs-${{ needs.check-release.outputs.liboqs_version }}-linux-aarch64.tar.gz *
+          tar -C install -czf liboqs-${{ needs.check-release.outputs.liboqs_version }}-linux-aarch64-unstripped.tar.gz .
+          find install/lib -maxdepth 1 -type f -name 'liboqs.so*' -exec strip --strip-unneeded {} +
+          tar -C install -czf liboqs-${{ needs.check-release.outputs.liboqs_version }}-linux-aarch64.tar.gz .
 
       - uses: actions/upload-artifact@v4
         with:
           name: liboqs-linux-aarch64
-          path: liboqs-${{ needs.check-release.outputs.liboqs_version }}-linux-aarch64.tar.gz
+          path: |
+            liboqs-${{ needs.check-release.outputs.liboqs_version }}-linux-aarch64.tar.gz
+            liboqs-${{ needs.check-release.outputs.liboqs_version }}-linux-aarch64-unstripped.tar.gz
 
   # ---------- macOS x86_64 (last Intel hosted runner) ----------
   build-macos-x64:
@@ -156,15 +162,18 @@ jobs:
             ..
           ninja install
 
-      - name: Package
+      - name: Package (stripped & unstripped)
         run: |
-          cd install
-          tar -czf ../liboqs-${{ needs.check-release.outputs.liboqs_version }}-macos-x86_64.tar.gz *
+          tar -C install -czf liboqs-${{ needs.check-release.outputs.liboqs_version }}-macos-x86_64-unstripped.tar.gz .
+          find install/lib -maxdepth 1 -type f -name 'liboqs*.dylib' -exec sh -c 'strip -x "$1" && codesign --force --sign - --timestamp=none "$1"' _ {} \;
+          tar -C install -czf liboqs-${{ needs.check-release.outputs.liboqs_version }}-macos-x86_64.tar.gz .
 
       - uses: actions/upload-artifact@v4
         with:
           name: liboqs-macos-x86_64
-          path: liboqs-${{ needs.check-release.outputs.liboqs_version }}-macos-x86_64.tar.gz
+          path: |
+            liboqs-${{ needs.check-release.outputs.liboqs_version }}-macos-x86_64.tar.gz
+            liboqs-${{ needs.check-release.outputs.liboqs_version }}-macos-x86_64-unstripped.tar.gz
 
   # ---------- macOS ARM64 + iOS XCFramework (single macOS ARM64 runner) ----------
   build-apple-arm64:
@@ -196,15 +205,18 @@ jobs:
             ..
           ninja install
 
-      - name: Package macOS ARM64
+      - name: Package macOS ARM64 (stripped & unstripped)
         run: |
-          cd install-macos
-          tar -czf ../liboqs-${{ needs.check-release.outputs.liboqs_version }}-macos-arm64.tar.gz *
+          tar -C install-macos -czf liboqs-${{ needs.check-release.outputs.liboqs_version }}-macos-arm64-unstripped.tar.gz .
+          find install-macos/lib -maxdepth 1 -type f -name 'liboqs*.dylib' -exec sh -c 'strip -x "$1" && codesign --force --sign - --timestamp=none "$1"' _ {} \;
+          tar -C install-macos -czf liboqs-${{ needs.check-release.outputs.liboqs_version }}-macos-arm64.tar.gz .
 
       - uses: actions/upload-artifact@v4
         with:
           name: liboqs-macos-arm64
-          path: liboqs-${{ needs.check-release.outputs.liboqs_version }}-macos-arm64.tar.gz
+          path: |
+            liboqs-${{ needs.check-release.outputs.liboqs_version }}-macos-arm64.tar.gz
+            liboqs-${{ needs.check-release.outputs.liboqs_version }}-macos-arm64-unstripped.tar.gz
 
       - name: Patch for iOS
         run: |
@@ -385,15 +397,28 @@ jobs:
             ..
           ninja install
 
-      - name: Package
+      - name: Package (stripped & unstripped)
         run: |
-          cd install
-          tar -czf ../liboqs-${{ needs.check-release.outputs.liboqs_version }}-android-${{ matrix.abi }}.tar.gz *
+          tar -C install -czf liboqs-${{ needs.check-release.outputs.liboqs_version }}-android-${{ matrix.abi }}-unstripped.tar.gz .
+          STRIP_BIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
+          find install/lib -maxdepth 1 -type f -name 'liboqs.so*' -exec "$STRIP_BIN" --strip-unneeded {} +
+          # Verify 16 KB (0x4000) ELF LOAD segment alignment survived stripping.
+          for so in $(find install/lib -maxdepth 1 -type f -name 'liboqs.so*'); do
+            if "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" -lW "$so" | awk '$1 == "LOAD" && $NF != "0x4000" { bad=1 } END { exit bad }'; then
+              echo "Verified 16 KB alignment: $so"
+            else
+              echo "::error::ELF LOAD alignment != 0x4000 after stripping: $so"
+              exit 1
+            fi
+          done
+          tar -C install -czf liboqs-${{ needs.check-release.outputs.liboqs_version }}-android-${{ matrix.abi }}.tar.gz .
 
       - uses: actions/upload-artifact@v4
         with:
           name: liboqs-android-${{ matrix.abi }}
-          path: liboqs-${{ needs.check-release.outputs.liboqs_version }}-android-${{ matrix.abi }}.tar.gz
+          path: |
+            liboqs-${{ needs.check-release.outputs.liboqs_version }}-android-${{ matrix.abi }}.tar.gz
+            liboqs-${{ needs.check-release.outputs.liboqs_version }}-android-${{ matrix.abi }}-unstripped.tar.gz
 
   # ---------- Assemble combined archive + release ----------
   create-release:
@@ -418,17 +443,15 @@ jobs:
       - name: Display structure
         run: ls -R artifacts
 
-      - name: Assemble combined all-platforms archive (collision-free)
+      - name: Assemble combined all-platforms archives (stripped & unstripped)
         env:
           VERSION: ${{ needs.check-release.outputs.liboqs_version }}
         run: |
           set -e
-          ROOT="combined/liboqs-${VERSION}"
-          mkdir -p "$ROOT"/{include,linux/x86_64,linux/aarch64,macos/x86_64,macos/arm64,windows/x86_64,ios,android}
 
           extract_into() {
-            # $1 = artifact tar.gz/zip path, $2 = destination dir for lib/, $3 = also copy include/ (0/1)
-            local archive="$1" dest="$2" copy_include="$3"
+            # $1 = artifact tar.gz/zip path, $2 = destination dir for lib/, $3 = root include dir (empty to skip)
+            local archive="$1" dest="$2" include_root="$3"
             local tmp; tmp=$(mktemp -d)
             case "$archive" in
               *.tar.gz) tar -xzf "$archive" -C "$tmp" ;;
@@ -459,27 +482,38 @@ jobs:
             fi
 
             find "$tmp/bin" -maxdepth 1 -type f -name '*.dll' -exec cp {} "$dest/" \; 2>/dev/null || true
-            if [ "$copy_include" = "1" ] && [ -d "$tmp/include" ]; then
-              cp -r "$tmp/include/." "$ROOT/include/"
+            if [ -n "$include_root" ] && [ -d "$tmp/include" ]; then
+              cp -r "$tmp/include/." "$include_root/include/"
             fi
             rm -rf "$tmp"
           }
 
-          extract_into artifacts/liboqs-linux-x86_64/liboqs-${VERSION}-linux-x86_64.tar.gz   "$ROOT/linux/x86_64"  1
-          extract_into artifacts/liboqs-linux-aarch64/liboqs-${VERSION}-linux-aarch64.tar.gz "$ROOT/linux/aarch64" 0
-          extract_into artifacts/liboqs-macos-x86_64/liboqs-${VERSION}-macos-x86_64.tar.gz   "$ROOT/macos/x86_64"  0
-          extract_into artifacts/liboqs-macos-arm64/liboqs-${VERSION}-macos-arm64.tar.gz     "$ROOT/macos/arm64"   0
-          extract_into artifacts/liboqs-windows-x64/liboqs-${VERSION}-windows-x64.zip        "$ROOT/windows/x86_64" 0
+          assemble_variant() {
+            # $1 = archive suffix ("" or "-unstripped")
+            local suffix="$1"
+            local out_name="liboqs-${VERSION}-all-platforms${suffix}.tar.gz"
+            local stage="combined${suffix}"
+            local root="${stage}/liboqs-${VERSION}"
+            local label="stripped (default)"
+            [ -n "$suffix" ] && label="unstripped (with debug/symbol info)"
 
-          unzip -q artifacts/liboqs-ios/liboqs-${VERSION}-ios.xcframework.zip -d "$ROOT/ios"
+            mkdir -p "$root"/{include,linux/x86_64,linux/aarch64,macos/x86_64,macos/arm64,windows/x86_64,ios,android}
 
-          for abi in armeabi-v7a arm64-v8a x86 x86_64; do
-            mkdir -p "$ROOT/android/$abi"
-            extract_into "artifacts/liboqs-android-$abi/liboqs-${VERSION}-android-$abi.tar.gz" "$ROOT/android/$abi" 0
-          done
+            extract_into "artifacts/liboqs-linux-x86_64/liboqs-${VERSION}-linux-x86_64${suffix}.tar.gz"   "$root/linux/x86_64"  "$root"
+            extract_into "artifacts/liboqs-linux-aarch64/liboqs-${VERSION}-linux-aarch64${suffix}.tar.gz" "$root/linux/aarch64" ""
+            extract_into "artifacts/liboqs-macos-x86_64/liboqs-${VERSION}-macos-x86_64${suffix}.tar.gz"   "$root/macos/x86_64"  ""
+            extract_into "artifacts/liboqs-macos-arm64/liboqs-${VERSION}-macos-arm64${suffix}.tar.gz"     "$root/macos/arm64"   ""
+            extract_into "artifacts/liboqs-windows-x64/liboqs-${VERSION}-windows-x64.zip"                 "$root/windows/x86_64" ""
 
-          cat > "$ROOT/README.txt" << EOF
-          liboqs ${VERSION} - All Platforms Combined
+            unzip -q "artifacts/liboqs-ios/liboqs-${VERSION}-ios.xcframework.zip" -d "$root/ios"
+
+            for abi in armeabi-v7a arm64-v8a x86 x86_64; do
+              mkdir -p "$root/android/$abi"
+              extract_into "artifacts/liboqs-android-$abi/liboqs-${VERSION}-android-$abi${suffix}.tar.gz" "$root/android/$abi" ""
+            done
+
+            cat > "$root/README.txt" << EOF
+          liboqs ${VERSION} - All Platforms Combined (${label})
           ===========================================
 
           Every platform/architecture has its own subfolder so nothing collides:
@@ -509,15 +543,16 @@ jobs:
           "Frameworks, Libraries, and Embedded Content" yourself; a path in
           assets is not sufficient.
 
-          Individual per-platform archives are also attached to this release
-          if you only need one target.
+          Individual per-platform archives (stripped default and -unstripped)
+          are also attached to this release if you only need one target.
           EOF
 
-          cd combined
-          tar -czf ../liboqs-${VERSION}-all-platforms.tar.gz "liboqs-${VERSION}"
-          cd ..
+            tar -C "$stage" -czf "artifacts/combined/$out_name" "liboqs-${VERSION}"
+          }
+
           mkdir -p artifacts/combined
-          mv liboqs-${VERSION}-all-platforms.tar.gz artifacts/combined/
+          assemble_variant ""
+          assemble_variant "-unstripped"
 
       - name: Generate checksums
         run: |
@@ -551,6 +586,11 @@ jobs:
             keeps every platform/arch in its own subfolder (`linux/x86_64/`,
             `android/arm64-v8a/`, etc.) — no more overwritten libraries. See the
             included README.txt.
+
+            ### Stripped & unstripped variants
+            - **Default archives** (`liboqs-${{ needs.check-release.outputs.liboqs_version }}-*.tar.gz`) ship **stripped** shared libraries for Linux (`strip --strip-unneeded`), macOS (`strip -x` + ad-hoc `codesign`), and Android (`llvm-strip --strip-unneeded`) — recommended for bundling and production apps.
+            - **Unstripped archives** (`*-unstripped.tar.gz`) include full debug/symbol info for native crash debugging.
+            - Windows x64 DLL (Release, no embedded DWARF) and iOS XCFramework (static `.a`) are shipped once and included in both combined archives.
 
             Verify downloads against `SHA256SUMS.txt` in this release.
 
